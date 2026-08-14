@@ -147,3 +147,33 @@ for select using (auth.uid() = candidate_id);
 
 create policy "users create reports" on public.reports
 for insert with check (auth.uid() = reporter_id or reporter_id is null);
+
+
+-- Automatically create a candidate profile whenever a new Auth user signs up.
+create or replace function public.handle_new_user_profile()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, full_name, role)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data ->> 'full_name', ''),
+    'candidate'::public.user_role
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created_profile on auth.users;
+create trigger on_auth_user_created_profile
+after insert on auth.users
+for each row execute function public.handle_new_user_profile();
+
+insert into public.profiles (id, full_name, role)
+select u.id, coalesce(u.raw_user_meta_data ->> 'full_name',''), 'candidate'::public.user_role
+from auth.users u
+where not exists (select 1 from public.profiles p where p.id=u.id);
